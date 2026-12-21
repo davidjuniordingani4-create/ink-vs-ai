@@ -1,0 +1,357 @@
+<meta charset="utf-8" /><meta
+  name="viewport"
+  content="width=device-width,initial-scale=1"
+/>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background:
+      radial-gradient(ellipse at top right, #251843, transparent 65%), #0b0a12;
+    color: #f9f7ff;
+    font: 16px system-ui;
+    min-height: 100vh;
+  }
+  main {
+    max-width: 960px;
+    margin: auto;
+    padding: 4vw 20px;
+  }
+  header,
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  h1 {
+    font-size: clamp(38px, 7vw, 75px);
+    letter-spacing: -0.065em;
+    line-height: 1;
+    margin: 16px 0;
+  }
+  em,
+  b {
+    color: #cb9cff;
+  }
+  small,
+  label {
+    font: bold 12px monospace;
+    letter-spacing: 1.4px;
+    color: #bcb1d2;
+    text-transform: uppercase;
+  }
+  section {
+    background: #161421;
+    border: 1px solid #38314e;
+    padding: 20px;
+    border-radius: 18px;
+    margin-top: 16px;
+  }
+  button,
+  select {
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+    background: #292339;
+    border: 1px solid #504568;
+    color: white;
+    padding: 12px 16px;
+    border-radius: 11px;
+  }
+  button:hover,
+  button:focus {
+    background: #53416f;
+  }
+  button.primary {
+    background: #c89bff;
+    color: #160829;
+  }
+  p {
+    color: #cec6e3;
+    line-height: 1.55;
+  }
+  strong {
+    font-size: 26px;
+  }
+  button:disabled {
+    opacity: 0.5;
+  }
+  a {
+    color: #cc9cff;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 660px) {
+    .grid {
+      display: block;
+    }
+    section {
+      padding: 14px;
+    }
+  }
+</style>
+<title>Ink vs AI</title>
+<style>
+  canvas {
+    background: #090812;
+    border: 1px solid #51406d;
+    width: 100%;
+    border-radius: 14px;
+    touch-action: none;
+    display: block;
+    margin: 15px 0;
+  }
+  #samples {
+    display: flex;
+    gap: 10px;
+    margin-top: 12px;
+  }
+  #samples div {
+    flex: 1;
+    text-align: center;
+  }
+  #samples canvas {
+    image-rendering: pixelated;
+    margin: 0 0 5px;
+    border-radius: 5px;
+  }
+  meter {
+    width: 70%;
+    height: 22px;
+    accent-color: #ba91ff;
+  }
+  summary {
+    cursor: pointer;
+  }
+  #clock {
+    color: #74ffdb;
+  }
+  #bars {
+    font: 15px monospace;
+    line-height: 1.9;
+  }
+  #bars i {
+    display: inline-block;
+    height: 9px;
+    background: #c993ff;
+    border-radius: 6px;
+  }
+  #matrix {
+    overflow: auto;
+    font-size: 12px;
+  }
+</style>
+<main>
+  <header>
+    <small>Handwriting arcade / 01</small
+    ><button class="primary" id="start">Start 45s sprint</button>
+  </header>
+  <h1>Ink <em>vs AI</em></h1>
+  <div class="row">
+    <strong id="goal">Draw any digit</strong
+    ><strong id="clock">Free play</strong>
+  </div>
+  <div class="grid">
+    <section>
+      <small>Sketch pad / 0–9</small>
+      <canvas
+        id="pad"
+        width="320"
+        height="320"
+        aria-label="Draw one digit here"
+      ></canvas>
+      <div class="row">
+        <button id="clear">Clear</button><button id="skip">Skip</button
+        ><button class="primary" id="guess">Read ink</button>
+      </div>
+    </section>
+    <section>
+      <small>Model prediction</small>
+      <h2 id="answer" aria-live="polite">Waiting for ink…</h2>
+      <div id="bars"></div>
+      <p>
+        Bars show distance-weighted votes from seven neighbours. Try changing
+        your handwriting to fool the model.
+      </p>
+      <small>Closest training samples</small>
+      <div id="samples"></div>
+      <p id="metric"></p>
+      <details>
+        <summary>Where the model slips up</summary>
+        <pre id="matrix"></pre>
+      </details>
+    </section>
+  </div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id),
+    pad = $("pad"),
+    ctx = pad.getContext("2d");
+  let down = false,
+    revision = 0,
+    target = -1,
+    score = 0,
+    end = 0,
+    timer,
+    debounce;
+  const api = async (data) => {
+    let r = await fetch("/play", {
+      method: "POST",
+      body: JSON.stringify(data),
+    });
+    if (!r.ok) throw Error();
+    return r.json();
+  };
+  ctx.lineWidth = 31;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "#d5acff";
+  function point(e) {
+    const b = pad.getBoundingClientRect();
+    return [
+      ((e.clientX - b.left) * 320) / b.width,
+      ((e.clientY - b.top) * 320) / b.height,
+    ];
+  }
+  pad.onpointerdown = (e) => {
+    pad.setPointerCapture(e.pointerId);
+    down = true;
+    revision++;
+    clearTimeout(debounce);
+    ctx.beginPath();
+    ctx.moveTo(...point(e));
+  };
+  pad.onpointermove = (e) => {
+    if (down) {
+      ctx.lineTo(...point(e));
+      ctx.stroke();
+    }
+  };
+  pad.onpointercancel = () => (down = false);
+  pad.onpointerup = () => {
+    down = false;
+    debounce = setTimeout(() => read(false), 180);
+  };
+  function erase() {
+    revision++;
+    clearTimeout(debounce);
+    ctx.clearRect(0, 0, 320, 320);
+    $("answer").textContent = "Waiting for ink…";
+    $("bars").replaceChildren();
+    $("samples").replaceChildren();
+  }
+  function task() {
+    erase();
+    target = (target + 1 + Math.floor(Math.random() * 9)) % 10;
+    $("goal").textContent = "Draw " + target + "  ·  " + score + " points";
+  }
+  function tick() {
+    const left = Math.ceil((end - performance.now()) / 1000);
+    $("clock").textContent = left + "s";
+    if (left <= 0) {
+      clearInterval(timer);
+      target = -1;
+      revision++;
+      $("clock").textContent = "Free play";
+      $("goal").textContent = "Time! " + score + " points";
+      $("guess").textContent = "Read ink";
+    }
+  }
+  $("start").onclick = () => {
+    clearInterval(timer);
+    score = 0;
+    end = performance.now() + 45000;
+    task();
+    tick();
+    timer = setInterval(tick, 100);
+    $("guess").textContent = "Submit";
+  };
+  $("clear").onclick = erase;
+  $("skip").onclick = () => (target < 0 ? erase() : task());
+  $("guess").onclick = () => read(true);
+  async function read(submit) {
+    clearTimeout(debounce);
+    let id = ++revision;
+    const small = document.createElement("canvas");
+    small.width = small.height = 64;
+    const s = small.getContext("2d");
+    s.drawImage(pad, 0, 0, 64, 64);
+    const a = s.getImageData(0, 0, 64, 64).data;
+    const ink = Array.from({ length: 64 }, (_, y) =>
+      Array.from({ length: 64 }, (_, x) => a[4 * (64 * y + x) + 3] / 255),
+    );
+    try {
+      const r = await api({ ink });
+      if (id !== revision) return;
+      if (
+        submit &&
+        target >= 0 &&
+        performance.now() < end &&
+        r.digit === target
+      ) {
+        score++;
+        task();
+        return;
+      }
+      $("answer").textContent =
+        "I see a " + r.digit + (submit && target >= 0 ? " · Try again" : "");
+      $("bars").innerHTML = r.votes
+        .map((v, i) => [v, i])
+        .sort((a, b) => b[0] - a[0])
+        .slice(0, 4)
+        .map(
+          ([v, i]) =>
+            "<div>" +
+            i +
+            " · " +
+            Math.round(v * 100) +
+            '% <i style="width:' +
+            v * 66 +
+            '%"></i></div>',
+        )
+        .join("");
+      $("samples").replaceChildren();
+      for (const ex of r.examples) {
+        let c = document.createElement("canvas");
+        c.width = c.height = 8;
+        let pen = c.getContext("2d");
+        ex.cells.forEach((v, i) => {
+          pen.fillStyle = "rgba(190,150,255," + v / 16 + ")";
+          pen.fillRect(i % 8, Math.floor(i / 8), 1, 1);
+        });
+        let box = document.createElement("div");
+        box.append(c, String(ex.label));
+        $("samples").append(box);
+      }
+    } catch {
+      if (id === revision)
+        $("answer").textContent = "Draw a larger digit and retry.";
+    }
+  }
+  api({ report: true })
+    .then((r) => {
+      $("metric").textContent =
+        r.correct +
+        " / " +
+        r.total +
+        " correct on held-out dataset digits. Your sketches may differ.";
+      $("matrix").textContent =
+        "Actual ↓    Predicted →\n    0  1  2  3  4  5  6  7  8  9\n" +
+        r.matrix
+          .map(
+            (row, i) =>
+              i + " " + row.map((n) => String(n).padStart(3)).join(""),
+          )
+          .join("\n");
+    })
+    .catch(
+      () => ($("metric").textContent = "Run app.py to connect the model."),
+    );
+</script>
